@@ -1,4 +1,6 @@
-
+import android.net.wifi.p2p.WifiP2pConfig
+import android.net.wifi.p2p.WifiP2pDevice
+import android.net.wifi.p2p.WifiP2pManager
 package ir.screenmirror
 
 import android.app.Activity
