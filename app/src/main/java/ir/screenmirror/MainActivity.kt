@@ -1,6 +1,3 @@
-import android.net.wifi.p2p.WifiP2pConfig
-import android.net.wifi.p2p.WifiP2pDevice
-import android.net.wifi.p2p.WifiP2pManager
 package ir.screenmirror
 
 import android.app.Activity
@@ -12,15 +9,17 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.media.projection.MediaProjectionManager
 import android.net.wifi.WpsInfo
-import android.net.wifi.WifiP2pConfig
-import android.net.wifi.WifiP2pDevice
-import android.net.wifi.WifiP2pManager
+import android.net.wifi.p2p.WifiP2pConfig
+import android.net.wifi.p2p.WifiP2pDevice
+import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.*
+
+/** وضعیت اتصال Wi-Fi Direct */
 
 /** وضعیت اتصال Wi-Fi Direct */
 object P2pState {
