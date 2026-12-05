@@ -556,12 +556,13 @@ class MainActivity : Activity() {
 
     private val permText = "مجوز لازم داده نشده. در تنظیمات برنامه، مجوز «دستگاه‌های نزدیک» یا «مکان» را فعال کنید."
 
-    private fun failText(reason: Int): String = when (reason) {
-        WifiP2pManager.P2P_UNSUPPORTED -> "این گوشی Wi-Fi Direct را پشتیبانی 
-نمی‌کند."
-        WifiP2pManager.BUSY -> "سیستم مشغول است. چند لحظه بعد «جستجوی دوباره» را بزنید."
-        else -> "شروع نشد. Wi-Fi و «مکان / Location» را روشن کنید و مجوزها را بدهید."
-    }
+    
+private fun failText(reason: Int): String = when (reason) {
+    WifiP2pManager.P2P_UNSUPPORTED -> "این گوشی Wi-Fi Direct را پشتیبانی نمی‌کند."
+    WifiP2pManager.BUSY -> "سیستم مشغول است. چند لحظه بعد «جستجوی دوباره» را بزنید."
+    else -> "شروع نشد. Wi-Fi و «مکان / Location» را روشن کنید و مجوزها را بدهید."
+}
+
 
     private fun discover() {
         val m = p2p
