@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: radscreen-relay-netroz82
+    runtime: node
+    plan: free
+    region: frankfurt
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
