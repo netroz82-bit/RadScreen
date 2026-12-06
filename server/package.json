@@ -1,0 +1,16 @@
+{
+  "name": "radscreen-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "WebSocket relay for RadScreen screen and audio streaming",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  }
+}
