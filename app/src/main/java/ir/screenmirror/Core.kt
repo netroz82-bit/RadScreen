@@ -32,11 +32,8 @@ class Session(
     }
 }
 
-/** تنظیمات ذخیره‌شده: نام دستگاه، کد ۹ رقمی، کلید مالکیت کد و آدرس سرور اینترنتی. */
+/** تنظیمات ذخیره‌شده: نام دستگاه، کد ۴ رقمی و کلید مالکیت کد. */
 object Store {
-    /** اگر می‌خواهید آدرس سرور از پیش در برنامه باشد، اینجا بنویسید (مثلاً wss://my-relay.example.com). */
-    const val DEFAULT_RELAY = ""
-
     private fun sp(c: Context) = c.applicationContext.getSharedPreferences("radscreen", Context.MODE_PRIVATE)
 
     fun name(c: Context): String {
@@ -52,7 +49,7 @@ object Store {
 
     fun id(c: Context): String {
         val cur = sp(c).getString("id", null)
-        if (cur != null && cur.length == 9) return cur
+        if (cur != null && cur.length == 4) return cur
         val n = newId()
         sp(c).edit().putString("id", n).apply()
         return n
@@ -71,24 +68,8 @@ object Store {
         sp(c).edit().putString("id", newId()).putString("key", newKey()).apply()
     }
 
-    fun relayRaw(c: Context): String = sp(c).getString("relay", "") ?: ""
-
-    fun setRelay(c: Context, v: String) {
-        sp(c).edit().putString("relay", v.trim()).apply()
-    }
-
-    /** آدرس نهایی WebSocket یا رشته‌ی خالی اگر سرور تنظیم نشده باشد. */
-    fun relayUrl(c: Context): String {
-        var u = relayRaw(c).trim()
-        if (u.isEmpty()) u = DEFAULT_RELAY
-        if (u.isEmpty()) return ""
-        return when {
-            u.startsWith("ws://") || u.startsWith("wss://") -> u
-            u.startsWith("http://") -> "ws://" + u.substring(7)
-            u.startsWith("https://") -> "wss://" + u.substring(8)
-            else -> "wss://$u"
-        }
-    }
+    /** حالت اینترنتی خودکار و بدون ورودی کاربر است: از بروکرهای عمومی MQTT استفاده می‌کند (فهرست در MqttRelay.java). */
+    fun relayUrl(c: Context): String = "mqtt"
 
     fun lastCode(c: Context): String = sp(c).getString("last_code", "") ?: ""
 
@@ -96,7 +77,7 @@ object Store {
         sp(c).edit().putString("last_code", v).apply()
     }
 
-    private fun newId(): String = (100000000..999999999).random().toString()
+    private fun newId(): String = (1000..9999).random().toString()
     private fun newKey(): String = java.util.UUID.randomUUID().toString().replace("-", "")
 }
 
