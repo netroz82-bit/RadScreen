@@ -66,7 +66,10 @@ public final class MqttRelay {
     };
 
     static final String ROOT = "rs1/";
-    static final int CHUNK = 32 * 1024;           // بزرگ‌ترین پیام MQTT برای داده
+    static final int CHUNK = 28 * 1024;           // بزرگ‌ترین تکه از یک واحد داده
+    static final int MSG_MAX = 32 * 1024;         // بزرگ‌ترین پیام MQTT (چند واحد کوچک در یک پیام جمع می‌شوند)
+    static final int AGG_FLUSH = 24 * 1024;       // با رسیدن به این حجم پیام فوراً فرستاده می‌شود
+    static final int AGG_DELAY_MS = 50;           // وگرنه حداکثر بعد از این مدت
     static final int MAX_QUEUE = 4 * 1024 * 1024; // سقف صف ارسال هر بروکر
     private static final int KEEPALIVE = 30;
 
@@ -231,7 +234,8 @@ public final class MqttRelay {
             vTo = to; vSid = sid; vKp = kp; vState = 1; vAcked = false; vChan = ch;
         }
         subscribe(ch.topic);
-        boolean ok = pubControl(to, "req", sid, name, b64(kp.getPublic().getEncoded()));
+        boolean ok = pubControl(to, "req", sid, name, 
+b64(kp.getPublic().getEncoded()));
         if (!ok) {
             endViewer(false);
             return false;
@@ -349,7 +353,8 @@ public final class MqttRelay {
 
     // ------------------------------------------------------------------ پیام‌های کنترلی
 
-    private boolean pubControl(String toId, String type, String sid, String a, String b) {
+    private boolean pubControl(String toId, String type, String sid, String a, String 
+b) {
         String msg = type + "|" + randHex(4) + "|" + id + "|" + sid + "|" + (a == null ? "" : a) + "|" + (b == null ? "" : b);
         byte[] pkt = publishPacket(ROOT + toId, msg.getBytes(StandardCharsets.UTF_8));
         boolean any = false;
@@ -553,7 +558,7 @@ public final class MqttRelay {
         /** حجم داده‌ای که هنوز از گوشی بیرون نرفته. */
         public long backlog() {
             Bk b = dataBroker();
-            return b == null ? 0L : b.queued.get();
+            return (b == null ? 0L : b.queued.get()) + pendingBytes();
         }
 
         /** کاربر نشست را می‌بندد: به طرف مقابل خبر می‌دهیم. */
@@ -587,12 +592,21 @@ public final class MqttRelay {
             } catch (GeneralSecurityException e) {
                 return;   // پیام خراب یا جعلی
             }
-            if (plain.length < 6) return;
-            int seq = ((plain[0] & 0xFF) << 24) | ((plain[1] & 0xFF) << 16) | ((plain[2] & 0xFF) << 8) | (plain[3] & 0xFF);
-            int idx = plain[4] & 0xFF;
-            int cnt = plain[5] & 0xFF;
+            int p = 0;
+            while (p + 9 <= plain.length) {
+                int seq = ((plain[p] & 0xFF) << 24) | ((plain[p + 1] & 0xFF) << 16) | ((plain[p + 2] & 0xFF) << 8) | (plain[p + 3] & 0xFF);
+                int idx = plain[p + 4] & 0xFF;
+                int cnt = plain[p + 5] & 0xFF;
+                int len = ((plain[p + 6] & 0xFF) << 16) | ((plain[p + 7] & 0xFF) << 8) | (plain[p + 8] & 0xFF);
+                p += 9;
+                if (p + len > plain.length) return;
+                onRecord(seq, idx, cnt, Arrays.copyOfRange(plain, p, p + len));
+                p += len;
+            }
+        }
+
+        private void onRecord(int seq, int idx, int cnt, byte[] data) {
             if (cnt == 0 || idx >= cnt) return;
-            byte[] data = Arrays.copyOfRange(plain, 6, plain.length);
             if (cnt == 1) {
                 asmSeq = -1;
                 asm.reset();
@@ -621,35 +635,76 @@ public final class MqttRelay {
         }
 
         // ---- ارسال (فرستنده)
+        // هر واحد (یک فریم تصویر یا صدا) به رکوردهای [seq 4][idx 1][cnt 1][len 3][data] تبدیل می‌شود
+        // و چند رکورد کوچک در یک پیام MQTT جمع می‌شوند تا تعداد پیام‌ها در ثانیه کم باشد
+        // (بروکرهای عمومی نرخ پیام را محدود می‌کنند).
+        private final Object aggLock = new Object();
+        private final ByteArrayOutputStream agg = new ByteArrayOutputStream(MSG_MAX + 64);
+        private boolean aggTimer;
+
         void sendUnit(byte[] unit) throws IOException {
             if (closed) throw new IOException("closed");
-            SecretKey k = key;
-            if (k == null) throw new IOException("no key");
+            if (key == null) throw new IOException("no key");
+            if (dataBroker() == null) throw new IOException("offline");
             int cnt = (unit.length + CHUNK - 1) / CHUNK;
             if (cnt == 0) return;
             if (cnt > 255) throw new IOException("too big");
-            Bk b = dataBroker();
-            if (b == null) throw new IOException("offline");
             int seq = msgSeq++;
             for (int i = 0; i < cnt; i++) {
                 int off = i * CHUNK;
                 int len = Math.min(CHUNK, unit.length - off);
-                byte[] plain = new byte[6 + len];
-                plain[0] = (byte) (seq >>> 24);
-                plain[1] = (byte) (seq >>> 16);
-                plain[2] = (byte) (seq >>> 8);
-                plain[3] = (byte) seq;
-                plain[4] = (byte) i;
-                plain[5] = (byte) cnt;
-                System.arraycopy(unit, off, plain, 6, len);
-                byte[] wire;
-                try {
-                    wire = encrypt(k, ctr++, plain);
-                } catch (GeneralSecurityException e) {
-                    throw new IOException("crypto");
+                synchronized (aggLock) {
+                    if (agg.size() > 0 && agg.size() + 9 + len > MSG_MAX) flushAggLocked();
+                    agg.write(seq >>> 24);
+                    agg.write(seq >>> 16);
+                    agg.write(seq >>> 8);
+                    agg.write(seq);
+                    agg.write(i);
+                    agg.write(cnt);
+                    agg.write(len >>> 16);
+                    agg.write(len >>> 8);
+                    agg.write(len);
+                    agg.write(unit, off, len);
+                    if (agg.size() >= AGG_FLUSH) {
+                        flushAggLocked();
+                    } else if (!aggTimer) {
+                        aggTimer = true;
+                        try {
+                            sched.schedule(new Runnable() {
+                                public void run() {
+                                    synchronized (aggLock) {
+                                        aggTimer = false;
+                                        flushAggLocked();
+                                    }
+                                }
+                            }, AGG_DELAY_MS, TimeUnit.MILLISECONDS);
+                        } catch (RuntimeException e) {
+                            aggTimer = false;
+                            flushAggLocked();
+                        }
+                    }
                 }
-                b.send(publishPacket(topic, wire), true);   // اگر صف پر باشد این تکه رها می‌شود
             }
+        }
+
+        /** باید داخل aggLock صدا زده شود. اگر صف پر باشد یا بروکری وصل نباشد، این پیام رها می‌شود. */
+        private void flushAggLocked() {
+            if (agg.size() == 0) return;
+            byte[] plain = agg.toByteArray();
+            agg.reset();
+            SecretKey k = key;
+            Bk b = dataBroker();
+            if (k == null || b == null || closed) return;
+            try {
+                byte[] wire = encrypt(k, ctr++, plain);
+                b.send(publishPacket(topic, wire), true);
+            } catch (GeneralSecurityException e) {
+                // این پیام رها می‌شود
+            }
+        }
+
+        long pendingBytes() {
+            synchronized (aggLock) { return agg.size(); }
         }
 
         private final class In extends InputStream {
@@ -832,8 +887,7 @@ public final class MqttRelay {
             return true;
         }
 
-        void sendSubscribe(String topic) { if (up) send(subscribePacket(nextPid(), 
-topic), false); }
+        void sendSubscribe(String topic) { if (up) send(subscribePacket(nextPid(), topic), false); }
 
         void sendUnsubscribe(String topic) { if (up) send(unsubscribePacket(nextPid(), topic), false); }
 
@@ -941,4 +995,4 @@ topic), false); }
             }
         }
     }
-                  }
+}
