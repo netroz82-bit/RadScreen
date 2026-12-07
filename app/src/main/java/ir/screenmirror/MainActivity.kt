@@ -46,6 +46,9 @@ class MainActivity : Activity() {
     private var peers: List<WifiP2pDevice> = emptyList()
     private var directStatus: TextView? = null
     private var peerBox: LinearLayout? = null
+    private var p2pRole = 0 // 0 انتخاب نشده، 1 فرستنده، 2 گیرنده
+    private var p2pAutoStarted = false
+    private var directScan: Scanner? = null
     private var linkText: TextView? = null
 
     private var scanner: Scanner? = null
@@ -208,6 +211,7 @@ class MainActivity : Activity() {
         unregisterP2p()
         Link.uiVisible = false
         stopScan()
+        stopDirectScan()
         ui.removeCallbacks(tick)
         super.onPause()
     }
@@ -229,7 +233,8 @@ class MainActivity : Activity() {
             if (stroke != 0) setStroke(dp(2), stroke)
         }
 
-    private fun btn(t: String, fill: Int, h: Int = 84, sp: Float = 19f, stroke: Int = 0, f: () -> Unit): Button =
+    private fun btn(t: String, fill: Int, h: Int = 84, sp: Float = 19f, stroke: Int = 0, f: () 
+-> Unit): Button =
         Button(this).apply {
             text = t
             textSize = sp
@@ -303,8 +308,7 @@ class MainActivity : Activity() {
                 }
             }
         } catch (_: Exception) {
-            try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } catch (_: 
-Exception) {}
+            try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } catch (_: Exception) {}
         }
     }
 
@@ -545,7 +549,18 @@ Exception) {}
         registerP2p()
         root.removeAllViews()
         root.addView(tv("اتصال مستقیم Wi-Fi Direct", 24f, blue).apply { typeface = Typeface.DEFAULT_BOLD })
-        root.addView(tv("این صفحه را روی هر دو گوشی باز کنید. وقتی اسم گوشی دیگر ظاهر شد روی آن بزنید و در گوشی مقابل گزینه «قبول / Accept» را انتخاب کنید.", 14f, Color.LTGRAY))
+        if (p2pRole == 0) {
+            root.addView(tv("اول مشخص کنید این گوشی چه نقشی دارد (روی گوشی دیگر نقش مقابل را انتخاب کنید):", 15f, Color.LTGRAY))
+            root.addView(btn("📤  فرستنده\nصفحه و صدای این گوشی را نشان می‌دهم", blue) { p2pRole = 1; directScreen() })
+            root.addView(btn("📥  گیرنده\nصفحه و صدای گوشی دیگر را می‌بینم", deepBlue) { p2pRole = 2; directScreen() })
+            root.addView(btn("بازگشت", card, h = 56, sp = 15f) { leaveDirect() })
+            return
+        }
+        root.addView(tv(if (p2pRole == 1) "📤 نقش این گوشی: فرستنده" else "📥 نقش این گوشی: گیرنده", 17f, Color.WHITE).apply { typeface = Typeface.DEFAULT_BOLD })
+        root.addView(tv(
+            if (p2pRole == 1) "این صفحه را روی هر دو گوشی باز کنید. گوشی «گیرنده» روی نام این گوشی می‌زند. پیام سیستم «قبول / Accept» را بزنید و وقتی درخواست مشاهده آمد «قبول» را انتخاب کنید."
+            else "این صفحه را روی هر دو گوشی باز کنید و روی نام گوشی «فرستنده» بزنید. بعد از اتصال، درخواست مشاهده‌ی صفحه خودکار فرستاده می‌شود.",
+            14f, Color.LTGRAY))
         val st = tv("", 14f, cyan)
         directStatus = st
         root.addView(st)
@@ -553,7 +568,9 @@ Exception) {}
         peerBox = pb
         root.addView(pb, LinearLayout.LayoutParams(-1, -2))
         root.addView(btn("🔄  جستجوی دوباره", blue, h = 64, sp = 17f) { discover() })
+        if (p2pRole == 2) root.addView(btn("▶  دیدن صفحه‌ی فرستنده (تلاش دوباره)", deepBlue, h = 64, sp = 16f) { p2pAutoStarted = false; startViewingFromDirect() })
         root.addView(btn("قطع اتصال", card, h = 56, sp = 15f) { disconnectP2p() })
+        root.addView(btn("تغییر نقش", card, h = 56, sp = 15f) { p2pRole = 0; p2pAutoStarted = false; stopDirectScan(); directScreen() })
         root.addView(btn("بازگشت", card, h = 56, sp = 15f) { leaveDirect() })
         peers = emptyList()
         renderPeers()
@@ -568,12 +585,16 @@ Exception) {}
             try { m.stopPeerDiscovery(c, noop) } catch (_: Throwable) {}
         }
         unregisterP2p()
+        stopDirectScan()
+        p2pAutoStarted = false
+        p2pRole = 0
         home()
     }
 
     private fun setStatus(t: String) { directStatus?.text = t }
 
-    private val permText = "مجوز لازم داده نشده. در تنظیمات برنامه، مجوز «دستگاه‌های نزدیک» یا «مکان» را فعال کنید."
+    private val permText = "مجوز لازم داده نشده. در تنظیمات برنامه، مجوز «دستگاه‌های نزدیک» 
+یا «مکان» را فعال کنید."
 
     private fun failText(reason: Int): String = when (reason) {
         WifiP2pManager.P2P_UNSUPPORTED -> "این گوشی Wi-Fi Direct را پشتیبانی نمی‌کند."
@@ -625,7 +646,7 @@ Exception) {}
                 WifiP2pDevice.INVITED -> "در انتظار تأیید گوشی مقابل…"
                 WifiP2pDevice.FAILED -> "ناموفق"
                 WifiP2pDevice.UNAVAILABLE -> "در دسترس نیست"
-                else -> "برای اتصال بزنید"
+                else -> if (p2pRole == 1) "منتظر گیرنده (یا خودتان بزنید)" else "برای اتصال بزنید"
             }
             val name = if (d.deviceName.isNullOrEmpty()) d.deviceAddress else d.deviceName
             box.addView(btn("📱  $name\n$st", card, h = 72, sp = 17f, stroke = blue) { connectTo(d) })
@@ -668,9 +689,45 @@ Exception) {}
     private fun onLinkChanged() {
         updateLinkText()
         if (screen == 2) {
-            if (P2pState.connected) setStatus("🟢 متصل شد. حالا از صفحه‌ی اصلی «نمایش صفحه دستگاه‌های اطراف» را بزنید و گوشی مقابل را انتخاب کنید.")
+            if (P2pState.connected) {
+                if (p2pRole == 2) { setStatus("🟢 متصل شد. در حال پیدا کردن گوشی فرستنده…"); startViewingFromDirect() }
+                else if (p2pRole == 1) setStatus("🟢 متصل شد. منتظر درخواست گوشی گیرنده هستید؛ وقتی آمد «قبول» را بزنید.")
+                else setStatus("🟢 متصل شد.")
+            } else {
+                p2pAutoStarted = false
+                stopDirectScan()
+            }
             loadPeers()
         }
+    }
+
+    /** گیرنده: بعد از وصل شدن Wi-Fi Direct، فرستنده را پیدا می‌کند و درخواست مشاهده را خودکار می‌فرستد. */
+    private fun startViewingFromDirect() {
+        if (p2pRole != 2 || !P2pState.connected || p2pAutoStarted || directScan != null) return
+        val ownerIp = P2pState.ownerIp
+        if (!P2pState.isOwner && ownerIp != null) {
+            openViewer(ownerIp, "فرستنده")   // فرستنده صاحب گروه است و آدرسش معلوم است
+            return
+        }
+        val base = ownerIp?.substringBeforeLast('.') ?: "192.168.49"
+        val sc = Scanner(Store.id(this)) { list ->
+            val p = list.firstOrNull { it.ip.startsWith("$base.") }
+            if (p != null) runOnUiThread { if (directScan != null) openViewer(p.ip, p.name) }
+        }
+        directScan = sc
+        sc.start()
+    }
+
+    private fun openViewer(ip: String, name: String) {
+        stopDirectScan()
+        p2pAutoStarted = true
+        startActivity(Intent(this, ViewerActivity::class.java)
+            .putExtra("via", "wifi").putExtra("ip", ip).putExtra("peer", name))
+    }
+
+    private fun stopDirectScan() {
+        directScan?.stop()
+        directScan = null
     }
 
     private fun disconnectP2p() {
@@ -683,6 +740,8 @@ Exception) {}
         P2pState.connected = false
         P2pState.isOwner = false
         P2pState.ownerIp = null
+        p2pAutoStarted = false
+        stopDirectScan()
         setStatus("اتصال قطع شد.")
         updateLinkText()
     }
